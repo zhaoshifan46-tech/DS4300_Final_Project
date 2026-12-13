@@ -256,6 +256,48 @@ services:
       - *spark_packages
       - /app/gold.py
 
+  validation:
+    build:
+      context: .
+      dockerfile_inline: |
+        FROM apache/spark:3.5.6-scala2.12-java17-python3-ubuntu
+        USER root
+        RUN python3 -m pip install --no-cache-dir psycopg[binary]==3.2.10 pymongo==4.15.0
+    depends_on:
+      gold:
+        condition: service_completed_successfully
+    environment:
+      <<: *spark_environment
+      POSTGRES_DSN: postgresql://movies:movies-local@postgres:5432/movies
+      MONGO_URI: mongodb://mongo:27017
+    volumes:
+      - type: bind
+        source: ./silver.py
+        target: /app/silver.py
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./validate.py
+        target: /app/validate.py
+        read_only: true
+        bind:
+          create_host_path: false
+      - ./reports:/reports
+    entrypoint: *spark_entrypoint
+    command:
+      - --master
+      - "local[2]"
+      - --driver-memory
+      - 2g
+      - --conf
+      - spark.jars.ivy=/tmp/spark-ivy
+      - --repositories
+      - https://repo.maven.apache.org/maven2
+      - --packages
+      - *spark_packages
+      - /app/validate.py
+
 volumes:
   tmdb_mongo_data:
   movie_postgres_data:
