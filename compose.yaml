@@ -188,11 +188,11 @@ services:
     command: ["python", "/app/bronze.py"]
 
   silver:
-    image: apache/spark:3.5.6-scala2.12-java17-python3-ubuntu
+    image: &spark_image apache/spark:3.5.6-scala2.12-java17-python3-ubuntu
     depends_on:
       bronze:
         condition: service_completed_successfully
-    environment:
+    environment: &spark_environment
       S3_BUCKET: ${S3_BUCKET:-ds4300-movies}
       S3_ENDPOINT_URL: http://floci:4566
       GLUE_ENDPOINT_URL: http://floci:4566
@@ -209,7 +209,7 @@ services:
         read_only: true
         bind:
           create_host_path: false
-    entrypoint: ["/opt/spark/bin/spark-submit"]
+    entrypoint: &spark_entrypoint ["/opt/spark/bin/spark-submit"]
     command:
       - --master
       - "local[2]"
@@ -220,8 +220,41 @@ services:
       - --repositories
       - https://repo.maven.apache.org/maven2
       - --packages
-      - org.apache.iceberg:iceberg-spark-runtime-3.5_2.12:1.9.1,org.apache.iceberg:iceberg-aws-bundle:1.9.1,org.apache.hadoop:hadoop-aws:3.3.4
+      - &spark_packages org.apache.iceberg:iceberg-spark-runtime-3.5_2.12:1.9.1,org.apache.iceberg:iceberg-aws-bundle:1.9.1,org.apache.hadoop:hadoop-aws:3.3.4
       - /app/silver.py
+
+  gold:
+    image: *spark_image
+    depends_on:
+      silver:
+        condition: service_completed_successfully
+    environment: *spark_environment
+    volumes:
+      - type: bind
+        source: ./silver.py
+        target: /app/silver.py
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./gold.py
+        target: /app/gold.py
+        read_only: true
+        bind:
+          create_host_path: false
+    entrypoint: *spark_entrypoint
+    command:
+      - --master
+      - "local[2]"
+      - --driver-memory
+      - 2g
+      - --conf
+      - spark.jars.ivy=/tmp/spark-ivy
+      - --repositories
+      - https://repo.maven.apache.org/maven2
+      - --packages
+      - *spark_packages
+      - /app/gold.py
 
 volumes:
   tmdb_mongo_data:
