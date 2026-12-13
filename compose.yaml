@@ -139,6 +139,43 @@ services:
         SELECT * FROM public.source_row_counts ORDER BY source_table;
         SQL
 
+  floci:
+    image: floci/floci:2.6.0
+    ports:
+      - "127.0.0.1:${FLOCI_HOST_PORT:-4566}:4566"
+    environment:
+      FLOCI_HOSTNAME: floci
+      FLOCI_BASE_URL: http://floci:4566
+      FLOCI_STORAGE_MODE: persistent
+      FLOCI_STORAGE_PERSISTENT_PATH: /app/data
+    volumes:
+      - floci_data:/app/data
+
+  bronze:
+    build:
+      context: .
+      dockerfile_inline: |
+        FROM python:3.12-slim
+        RUN pip install --no-cache-dir boto3==1.40.45 psycopg[binary]==3.2.10 pymongo==4.15.0
+    depends_on:
+      floci:
+        condition: service_healthy
+      postgres-import:
+        condition: service_completed_successfully
+      tmdb-import:
+        condition: service_completed_successfully
+    environment:
+      POSTGRES_DSN: postgresql://movies:movies-local@postgres:5432/movies
+      MONGO_URI: mongodb://mongo:27017
+      S3_ENDPOINT_URL: http://floci:4566
+      S3_BUCKET: ${S3_BUCKET:-ds4300-movies}
+      AWS_DEFAULT_REGION: us-east-1
+      AWS_EC2_METADATA_DISABLED: "true"
+    volumes:
+      - ./bronze.py:/app/bronze.py:ro
+    command: ["python", "/app/bronze.py"]
+
 volumes:
   tmdb_mongo_data:
   movie_postgres_data:
+  floci_data:
