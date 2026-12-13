@@ -1,0 +1,5 @@
+genre_name,title,movielens_score,imdb_score,absolute_gap
+Horror,The Cabin in the Woods,8.045,7.0,1.045
+Horror,Black Swan,7.262,8.0,0.738
+Horror,Alien,7.938,8.4,0.462
+Horror,Prometheus,6.593,7.0,0.407

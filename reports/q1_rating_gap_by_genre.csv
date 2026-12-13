@@ -1,0 +1,18 @@
+genre_name,movie_count,avg_absolute_gap
+Horror,4,0.663
+Music,1,0.421
+Mystery,17,0.388
+Comedy,47,0.386
+Romance,20,0.374
+Crime,36,0.373
+Fantasy,31,0.350
+Family,25,0.348
+Thriller,52,0.335
+Drama,69,0.334
+Western,4,0.309
+Science Fiction,63,0.303
+Action,85,0.296
+Adventure,81,0.289
+War,4,0.284
+Animation,19,0.268
+History,6,0.205
