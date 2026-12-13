@@ -12,6 +12,8 @@ import boto3
 
 DATABASE = "gold"
 REPORTS = Path("/reports")
+PROMOTION_QUERY_NAME = "q2_high_revenue_promotion_candidates"
+PREVIOUS_Q2_NAME = "q2_recent_movies_higher_on_movielens"
 GENRES = """
 SELECT
     genre_name,
@@ -23,18 +25,29 @@ GROUP BY genre_id, genre_name
 ORDER BY AVG(absolute_rating_gap) DESC, movie_count DESC, genre_name ASC
 """.strip()
 
-RECENT = """
+PROMOTION_CANDIDATES = """
+WITH revenue_ranked AS (
+    SELECT
+        title,
+        revenue,
+        movielens_rating_10,
+        imdb_rating_10,
+        ROW_NUMBER() OVER (ORDER BY revenue DESC, movie_id ASC) AS revenue_rank,
+        COUNT(*) OVER () AS movies_with_revenue
+    FROM movie_scores
+    WHERE revenue > 0
+)
 SELECT
     title,
-    release_date,
-    movielens_rating_count,
+    revenue AS box_office_revenue,
     CAST(ROUND(movielens_rating_10, 3) AS DECIMAL(10, 3)) AS movielens_score,
     imdb_rating_10 AS imdb_score,
-    CAST(ROUND(rating_gap, 3) AS DECIMAL(10, 3)) AS movielens_minus_imdb
-FROM movie_scores
-WHERE release_date >= DATE '2010-01-01' AND rating_gap > 0
-ORDER BY rating_gap DESC, movielens_rating_count DESC, movie_id ASC
-LIMIT 10
+    revenue_rank
+FROM revenue_ranked
+WHERE revenue_rank <= CEIL(movies_with_revenue / 4.0)
+  AND movielens_rating_10 >= 8
+  AND imdb_rating_10 >= 8
+ORDER BY revenue_rank
 """.strip()
 
 GENRE_DETAIL = """
@@ -60,7 +73,7 @@ LIMIT 10
 
 QUERIES = (
     ("q1_rating_gap_by_genre", "Average absolute MovieLens–IMDb score difference by TMDB genre.", GENRES),
-    ("q2_recent_movies_higher_on_movielens", "Films released since 2010 with the largest positive MovieLens–IMDb score gaps.", RECENT),
+    (PROMOTION_QUERY_NAME, "Films in the top 25% by reported revenue with ratings of at least 8/10 on MovieLens and IMDb.", PROMOTION_CANDIDATES),
     ("q3_largest_gap_genre_details", "Film-level results for the TMDB genre with the largest average absolute gap.", GENRE_DETAIL),
 )
 
@@ -87,7 +100,29 @@ def confirm_gold_tables(glue):
         print(f"Glue table confirmed: {DATABASE}.{name}", flush=True)
 
 
+def find_saved_q2(athena):
+    previous = None
+    for page in athena.get_paginator("list_named_queries").paginate(WorkGroup="primary"):
+        for query_id in page.get("NamedQueryIds", []):
+            saved = athena.get_named_query(NamedQueryId=query_id)["NamedQuery"]
+            if saved["Database"] != DATABASE:
+                continue
+            if saved["Name"] == PROMOTION_QUERY_NAME:
+                return saved
+            if saved["Name"] == PREVIOUS_Q2_NAME:
+                previous = saved
+    return previous
+
+
 def save_named_query(athena, name, description, query):
+    if name == PROMOTION_QUERY_NAME:
+        saved = find_saved_q2(athena)
+        if saved:
+            updates = {"Name": name, "Description": description, "QueryString": query}
+            query_id = saved["NamedQueryId"]
+            if any(saved.get(key) != value for key, value in updates.items()):
+                athena.update_named_query(NamedQueryId=query_id, **updates)
+            return query_id
     params = {"Database": DATABASE, "Name": name, "Description": description, "QueryString": query}
     token = hashlib.sha256(json.dumps(params, sort_keys=True).encode()).hexdigest()
     return athena.create_named_query(**params, ClientRequestToken=token)["NamedQueryId"]
@@ -135,11 +170,12 @@ def markdown_cells(values):
     return "| " + " | ".join(str(value).replace("|", r"\|").replace("\n", " ") for value in values) + " |"
 
 
-def write_findings(results, movie_count, recent_count):
+def write_findings(results, movie_count, revenue_count):
+    top_quartile_count = (revenue_count + 3) // 4
     sections = [
         "# Step 7: Athena results",
         "",
-        f"Gold coverage includes {movie_count} movies, of which {recent_count} have a TMDB release date in 2010 or later.",
+        f"Gold coverage includes {movie_count} movies, of which {revenue_count} have positive reported TMDB revenue.",
         "MovieLens scores were multiplied by two to compare them with the IMDb 10-point scores.",
     ]
     for name, description, named_id, query_id, columns, rows in results:
@@ -156,9 +192,13 @@ def write_findings(results, movie_count, recent_count):
                 "",
                 f"{genre} had the largest average absolute gap at {average} points, across {count} sampled movies in that genre.",
             ]
-        if name == "q2_recent_movies_higher_on_movielens" and rows:
-            title, _, _, _, _, difference = rows[0]
-            sections += ["", f"{title} had the largest positive difference at {difference} points on the 10-point scale."]
+        if name == PROMOTION_QUERY_NAME:
+            sections += [
+                "",
+                f"{len(rows)} of the {top_quartile_count} highest-revenue films met the 8/10 threshold on both platforms.",
+            ]
+            if rows:
+                sections.append(f"{rows[0][0]} had the highest reported revenue among the qualifying films.")
     sections += [
         "",
         "## Limitations",
@@ -166,6 +206,8 @@ def write_findings(results, movie_count, recent_count):
         "The sample selected the most-rated MovieLens titles within two periods, with a minimum of 20 MovieLens ratings. "
         "These comparisons apply to that sample. Films can appear in several genres, and results for a genre "
         "with few sampled movies depend strongly on individual films.",
+        "The revenue ranking excludes zero or missing reported revenue. The top-quartile size is rounded up, "
+        "and ties are resolved by MovieLens movie ID.",
     ]
     (REPORTS / "athena_findings.md").write_text("\n".join(sections) + "\n", encoding="utf-8")
 
@@ -188,18 +230,18 @@ def main():
         athena,
         bucket,
         "SELECT COUNT(*) AS movies, "
-        "COUNT(CASE WHEN release_date >= DATE '2010-01-01' THEN 1 END) AS released_since_2010 "
+        "COUNT(CASE WHEN revenue > 0 THEN 1 END) AS movies_with_revenue "
         "FROM movie_scores",
     )
     if len(coverage) != 1 or int(coverage[0][0]) == 0:
         raise RuntimeError("The Athena coverage query returned no Gold movies.")
-    movie_count, recent_count = map(int, coverage[0])
-    print(f"Athena read {movie_count} Gold movies; {recent_count} released since 2010.", flush=True)
+    movie_count, revenue_count = map(int, coverage[0])
+    print(f"Athena read {movie_count} Gold movies; {revenue_count} have positive reported revenue.", flush=True)
 
     results = []
     for name, description, query in QUERIES:
-        named_id = save_named_query(athena, name, description, query)
         query_id, columns, rows = execute(athena, bucket, query)
+        named_id = save_named_query(athena, name, description, query)
         results.append((name, description, named_id, query_id, columns, rows))
         print(f"{name}: {len(rows)} result rows. Saved query {named_id}.", flush=True)
 
@@ -208,7 +250,7 @@ def main():
             writer = csv.writer(file)
             writer.writerow(columns)
             writer.writerows(rows)
-    write_findings(results, movie_count, recent_count)
+    write_findings(results, movie_count, revenue_count)
     print("Athena complete. Results written to reports/athena_findings.md and three CSVs.", flush=True)
 
 

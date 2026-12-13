@@ -56,7 +56,9 @@ def main():
             F.col("average_rating").alias("imdb_rating_10"),
             F.col("num_votes").alias("imdb_rating_count"),
         )
-        tmdb = spark.table("lake.silver.tmdb_movies").select("tmdb_id", "imdb_id", "title", "release_date")
+        tmdb = spark.table("lake.silver.tmdb_movies").select(
+            "tmdb_id", "imdb_id", "title", "release_date", "revenue"
+        )
         genres = spark.table("lake.silver.tmdb_genres").select("tmdb_id", "genre_id", "genre_name")
 
         linked = join_and_audit(
@@ -90,7 +92,7 @@ def main():
             .withColumn("rating_gap", F.col("movielens_rating_10") - F.col("imdb_rating_10"))
             .withColumn("absolute_rating_gap", F.abs("rating_gap"))
             .select(
-                "movie_id", "tmdb_id", "imdb_id", "title", "movielens_title", "release_date",
+                "movie_id", "tmdb_id", "imdb_id", "title", "movielens_title", "release_date", "revenue",
                 "movielens_rating_count", "movielens_rating_5", "movielens_rating_10",
                 "imdb_rating_count", "imdb_rating_10", "rating_gap", "absolute_rating_gap",
             )
