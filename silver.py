@@ -23,10 +23,10 @@ CSV_SCHEMAS = {
 
 TMDB_SCHEMA = """
     _id STRUCT<`$oid`: STRING>,
-    adult BOOLEAN, backdrop_path STRING, budget LONG, homepage STRING,
+    adult BOOLEAN, backdrop_path STRING, budget DECIMAL(20,2), homepage STRING,
     id LONG, imdb_id STRING, original_language STRING, original_title STRING,
     overview STRING, popularity DOUBLE, poster_path STRING, release_date STRING,
-    revenue LONG, runtime INT, softcore BOOLEAN, status STRING, tagline STRING,
+    revenue DECIMAL(20,2), runtime INT, softcore BOOLEAN, status STRING, tagline STRING,
     title STRING, video BOOLEAN, vote_average DOUBLE, vote_count LONG,
     belongs_to_collection STRUCT<id: LONG, name: STRING, poster_path: STRING, backdrop_path: STRING>,
     genres ARRAY<STRUCT<id: LONG, name: STRING>>,
