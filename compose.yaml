@@ -49,5 +49,96 @@ services:
 
         print('TMDB document count: ' + collection.countDocuments());
 
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: movies
+      POSTGRES_USER: movies
+      POSTGRES_PASSWORD: movies-local
+    volumes:
+      - movie_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "movies", "-d", "movies"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+
+  postgres-import:
+    image: postgres:16
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGPASSWORD: movies-local
+    volumes:
+      - ./data/ml-latest-small:/inputs/movielens:ro
+      - ./data/title.ratings.tsv.gz:/inputs/title.ratings.tsv.gz:ro
+    entrypoint: ["bash", "-e", "-c"]
+    command:
+      - |
+        gzip -t /inputs/title.ratings.tsv.gz
+        psql -X --host=postgres --username=movies --dbname=movies --set=ON_ERROR_STOP=1 <<'SQL'
+        BEGIN;
+
+        CREATE SCHEMA IF NOT EXISTS movielens;
+        CREATE SCHEMA IF NOT EXISTS imdb;
+
+        CREATE TABLE IF NOT EXISTS movielens.movies (
+            movie_id integer,
+            title text,
+            genres text
+        );
+
+        CREATE TABLE IF NOT EXISTS movielens.links (
+            movie_id integer,
+            imdb_id text,
+            tmdb_id integer
+        );
+
+        CREATE TABLE IF NOT EXISTS movielens.ratings (
+            user_id integer,
+            movie_id integer,
+            rating numeric,
+            rating_timestamp bigint
+        );
+
+        CREATE TABLE IF NOT EXISTS movielens.tags (
+            user_id integer,
+            movie_id integer,
+            tag text,
+            tag_timestamp bigint
+        );
+
+        CREATE TABLE IF NOT EXISTS imdb.ratings (
+            tconst text,
+            average_rating numeric,
+            num_votes integer
+        );
+
+        TRUNCATE movielens.movies, movielens.links, movielens.ratings, movielens.tags, imdb.ratings;
+
+        \copy movielens.movies (movie_id, title, genres) FROM '/inputs/movielens/movies.csv' WITH (FORMAT csv, HEADER true)
+        \copy movielens.links (movie_id, imdb_id, tmdb_id) FROM '/inputs/movielens/links.csv' WITH (FORMAT csv, HEADER true)
+        \copy movielens.ratings (user_id, movie_id, rating, rating_timestamp) FROM '/inputs/movielens/ratings.csv' WITH (FORMAT csv, HEADER true)
+        \copy movielens.tags (user_id, movie_id, tag, tag_timestamp) FROM '/inputs/movielens/tags.csv' WITH (FORMAT csv, HEADER true)
+        \copy imdb.ratings (tconst, average_rating, num_votes) FROM PROGRAM 'gzip -dc /inputs/title.ratings.tsv.gz' WITH (FORMAT csv, HEADER true, DELIMITER E'\t', NULL E'\\N')
+
+        CREATE OR REPLACE VIEW public.source_row_counts AS
+        SELECT 'movielens.movies'::text AS source_table, count(*) AS row_count FROM movielens.movies
+        UNION ALL
+        SELECT 'movielens.links', count(*) FROM movielens.links
+        UNION ALL
+        SELECT 'movielens.ratings', count(*) FROM movielens.ratings
+        UNION ALL
+        SELECT 'movielens.tags', count(*) FROM movielens.tags
+        UNION ALL
+        SELECT 'imdb.ratings', count(*) FROM imdb.ratings;
+
+        COMMIT;
+
+        SELECT * FROM public.source_row_counts ORDER BY source_table;
+        SQL
+
 volumes:
   tmdb_mongo_data:
+  movie_postgres_data:
