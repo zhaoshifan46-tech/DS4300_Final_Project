@@ -187,6 +187,42 @@ services:
       - ./bronze.py:/app/bronze.py:ro
     command: ["python", "/app/bronze.py"]
 
+  silver:
+    image: apache/spark:3.5.6-scala2.12-java17-python3-ubuntu
+    depends_on:
+      bronze:
+        condition: service_completed_successfully
+    environment:
+      S3_BUCKET: ${S3_BUCKET:-ds4300-movies}
+      S3_ENDPOINT_URL: http://floci:4566
+      GLUE_ENDPOINT_URL: http://floci:4566
+      AWS_REGION: us-east-1
+      AWS_DEFAULT_REGION: us-east-1
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+      AWS_EC2_METADATA_DISABLED: "true"
+      SPARK_LOCAL_IP: 127.0.0.1
+    volumes:
+      - type: bind
+        source: ./silver.py
+        target: /app/silver.py
+        read_only: true
+        bind:
+          create_host_path: false
+    entrypoint: ["/opt/spark/bin/spark-submit"]
+    command:
+      - --master
+      - "local[2]"
+      - --driver-memory
+      - 2g
+      - --conf
+      - spark.jars.ivy=/tmp/spark-ivy
+      - --repositories
+      - https://repo.maven.apache.org/maven2
+      - --packages
+      - org.apache.iceberg:iceberg-spark-runtime-3.5_2.12:1.9.1,org.apache.iceberg:iceberg-aws-bundle:1.9.1,org.apache.hadoop:hadoop-aws:3.3.4
+      - /app/silver.py
+
 volumes:
   tmdb_mongo_data:
   movie_postgres_data:
