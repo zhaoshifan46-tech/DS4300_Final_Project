@@ -71,11 +71,23 @@ services:
     environment:
       PGPASSWORD: movies-local
     volumes:
-      - ./data/ml-latest-small:/inputs/movielens:ro
-      - ./data/title.ratings.tsv.gz:/inputs/title.ratings.tsv.gz:ro
+      - type: bind
+        source: ./data
+        target: /inputs
+        read_only: true
+        bind:
+          create_host_path: false
     entrypoint: ["bash", "-e", "-c"]
     command:
       - |
+        if [ ! -f /inputs/title.ratings.tsv.gz ]; then
+          printf '%s\n' 'Expected the IMDb archive as a file at data/title.ratings.tsv.gz.' >&2
+          exit 1
+        fi
+        if [ ! -f /inputs/ml-latest-small/links.csv ]; then
+          printf '%s\n' 'Extract ml-latest-small.zip into data/ before importing MovieLens.' >&2
+          exit 1
+        fi
         gzip -t /inputs/title.ratings.tsv.gz
         psql -X --host=postgres --username=movies --dbname=movies --set=ON_ERROR_STOP=1 <<'SQL'
         BEGIN;
@@ -117,10 +129,10 @@ services:
 
         TRUNCATE movielens.movies, movielens.links, movielens.ratings, movielens.tags, imdb.ratings;
 
-        \copy movielens.movies (movie_id, title, genres) FROM '/inputs/movielens/movies.csv' WITH (FORMAT csv, HEADER true)
-        \copy movielens.links (movie_id, imdb_id, tmdb_id) FROM '/inputs/movielens/links.csv' WITH (FORMAT csv, HEADER true)
-        \copy movielens.ratings (user_id, movie_id, rating, rating_timestamp) FROM '/inputs/movielens/ratings.csv' WITH (FORMAT csv, HEADER true)
-        \copy movielens.tags (user_id, movie_id, tag, tag_timestamp) FROM '/inputs/movielens/tags.csv' WITH (FORMAT csv, HEADER true)
+        \copy movielens.movies (movie_id, title, genres) FROM '/inputs/ml-latest-small/movies.csv' WITH (FORMAT csv, HEADER true)
+        \copy movielens.links (movie_id, imdb_id, tmdb_id) FROM '/inputs/ml-latest-small/links.csv' WITH (FORMAT csv, HEADER true)
+        \copy movielens.ratings (user_id, movie_id, rating, rating_timestamp) FROM '/inputs/ml-latest-small/ratings.csv' WITH (FORMAT csv, HEADER true)
+        \copy movielens.tags (user_id, movie_id, tag, tag_timestamp) FROM '/inputs/ml-latest-small/tags.csv' WITH (FORMAT csv, HEADER true)
         \copy imdb.ratings (tconst, average_rating, num_votes) FROM PROGRAM 'gzip -dc /inputs/title.ratings.tsv.gz' WITH (FORMAT csv, HEADER true, DELIMITER E'\t', NULL E'\\N')
 
         CREATE OR REPLACE VIEW public.source_row_counts AS
