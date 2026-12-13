@@ -1,0 +1,53 @@
+services:
+  mongo:
+    image: mongo:8.0
+    volumes:
+      - tmdb_mongo_data:/data/db
+    healthcheck:
+      test:
+        - CMD
+        - mongosh
+        - --quiet
+        - --eval
+        - "quit(db.adminCommand({ ping: 1 }).ok === 1 ? 0 : 1)"
+      interval: 3s
+      timeout: 5s
+      retries: 20
+
+  tmdb-import:
+    image: mongo:8.0
+    depends_on:
+      mongo:
+        condition: service_healthy
+    volumes:
+      - ./data/tmdb:/tmdb-input:ro
+    entrypoint: ["mongosh"]
+    command:
+      - mongodb://mongo:27017/movies
+      - --quiet
+      - --eval
+      - |
+        const fs = require('fs');
+        const inputDirectory = '/tmdb-input';
+        const files = fs.readdirSync(inputDirectory)
+          .filter(name => name.endsWith('.json'))
+          .sort();
+        if (files.length === 0) {
+          throw new Error('Put the TMDB JSON files in data/tmdb before running Compose.');
+        }
+
+        const collection = db.getCollection('tmdb_movies');
+        collection.createIndex({ id: 1 }, { unique: true });
+
+        for (const file of files) {
+          const movie = JSON.parse(fs.readFileSync(inputDirectory + '/' + file, 'utf8'));
+          if (!Number.isInteger(movie.id)) {
+            throw new Error(file + ' is missing a numeric TMDB movie id.');
+          }
+          collection.replaceOne({ id: movie.id }, movie, { upsert: true });
+        }
+
+        print('TMDB document count: ' + collection.countDocuments());
+
+volumes:
+  tmdb_mongo_data:
