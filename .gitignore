@@ -1,0 +1,10 @@
+.DS_Store
+__pycache__/
+.venv/
+.env
+.env.*
+!.env.example
+
+/data/ml-latest-small.zip
+/data/ml-latest-small/
+/data/title.ratings.tsv.gz
